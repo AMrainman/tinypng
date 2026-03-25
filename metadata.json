@@ -1,0 +1,5 @@
+{
+  "name": "TinyCompress",
+  "description": "A web-based image compressor inspired by TinyPNG.",
+  "requestFramePermissions": []
+}
