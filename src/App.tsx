@@ -71,9 +71,9 @@ export default function App() {
           quality: settings.quality,
           convertToWebP: settings.convertToWebP,
         });
-        
+
         clearInterval(progressInterval);
-        
+
         setImages((prev) =>
           prev.map((p) =>
             p.id === img.id
@@ -130,32 +130,59 @@ export default function App() {
     setImages((prev) => prev.filter((img) => img.id !== id));
   };
 
-  const downloadImage = (img: ImageFile) => {
+  const downloadImage = async (img: ImageFile) => {
     if (!img.compressedFile) return;
-    const url = URL.createObjectURL(img.compressedFile);
-    const a = document.createElement('a');
-    a.href = url;
-    
+
     let fileName = `compressed_${img.originalFile.name}`;
     if (img.compressedFile.type === 'image/webp' && !fileName.toLowerCase().endsWith('.webp')) {
       fileName = fileName.replace(/\.[^/.]+$/, ".webp");
     } else if (img.compressedFile.type === 'image/jpeg' && !fileName.toLowerCase().endsWith('.jpg') && !fileName.toLowerCase().endsWith('.jpeg')) {
       fileName = fileName.replace(/\.[^/.]+$/, ".jpg");
     }
-    
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+
+    // 检查是否在 Electron 环境中
+    const electronAPI = (window as any).require?.('electron')?.ipcRenderer;
+
+    if (electronAPI) {
+      try {
+        const arrayBuffer = await img.compressedFile.arrayBuffer();
+        const result = await electronAPI.invoke('save-file', {
+          name: fileName,
+          buffer: arrayBuffer
+        });
+
+        if (result.canceled) {
+          return;
+        }
+
+        if (!result.success) {
+          console.error('Save failed:', result.error);
+          alert('保存失败: ' + result.error);
+        }
+      } catch (e) {
+        console.error('Download error:', e);
+      }
+    } else {
+      // 浏览器环境，使用传统下载方式
+      const url = URL.createObjectURL(img.compressedFile);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
   };
 
-  const downloadAll = () => {
-    images.forEach((img) => {
+  const downloadAll = async () => {
+    for (const img of images) {
       if (img.status === 'done') {
-        downloadImage(img);
+        await downloadImage(img);
+        // 添加小延迟避免同时触发多个保存对话框
+        await new Promise(r => setTimeout(r, 100));
       }
-    });
+    }
   };
 
   const totalSaved = images.reduce((acc, img) => {
@@ -176,7 +203,12 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-stone-50 text-stone-900 font-sans selection:bg-emerald-200">
+    <div
+      className="min-h-screen bg-stone-50 text-stone-900 font-sans selection:bg-emerald-200"
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       {/* Header */}
       <header className="bg-white border-b border-stone-200 sticky top-0 z-10">
         <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
@@ -184,7 +216,7 @@ export default function App() {
             <div className="w-8 h-8 bg-emerald-500 rounded-lg flex items-center justify-center text-white font-bold text-xl shadow-sm">
               T
             </div>
-            <h1 className="text-xl font-bold tracking-tight">TinyCompress</h1>
+            <h1 className="text-xl font-bold tracking-tight">TinyPNG</h1>
           </div>
           <div className="flex items-center gap-4">
             <button
@@ -213,9 +245,6 @@ export default function App() {
 
         {/* Dropzone */}
         <div
-          onDragOver={onDragOver}
-          onDragLeave={onDragLeave}
-          onDrop={onDrop}
           className={`relative border-2 border-dashed rounded-3xl p-12 text-center transition-all duration-200 ease-in-out ${
             isDragging
               ? 'border-emerald-500 bg-emerald-50 scale-[1.02]'
@@ -281,7 +310,7 @@ export default function App() {
                           <FileImage className="w-6 h-6" />
                         )}
                       </div>
-                      
+
                       <div className="flex-1 min-w-0">
                         <p className="font-medium text-stone-900 truncate">{img.originalFile.name}</p>
                         <div className="flex items-center gap-3 text-sm text-stone-500 mt-1">
@@ -390,7 +419,7 @@ export default function App() {
                     className="w-full px-4 py-2 border border-stone-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
                   />
                 </div>
-                
+
                 <div>
                   <label className="block text-sm font-medium text-stone-700 mb-2">
                     Compression Quality
@@ -419,16 +448,16 @@ export default function App() {
                     <div className="text-xs text-stone-500">Massively reduces PNG size by converting to WebP</div>
                   </div>
                 </label>
-                
+
                 <div className="bg-stone-50 p-4 rounded-xl border border-stone-100">
                   <h4 className="text-sm font-bold text-stone-900 mb-1">Desktop App Mode</h4>
                   <p className="text-xs text-stone-500 leading-relaxed">
-                    This project is now configured as an <strong>Electron desktop app</strong>. 
-                    To use the true global OS shortcuts (bringing the app to front or hiding it from anywhere), 
+                    This project is now configured as an <strong>Electron desktop app</strong>.
+                    To use the true global OS shortcuts (bringing the app to front or hiding it from anywhere),
                     you need to download this project and run it locally.
                   </p>
                   <p className="text-xs text-stone-500 leading-relaxed mt-2">
-                    <strong>Global Shortcut:</strong> <kbd className="px-1.5 py-0.5 bg-white border border-stone-200 rounded text-stone-600 font-mono text-[10px]">Cmd/Ctrl + Shift + H</kbd>
+                    <strong>Global Shortcut:</strong> <kbd className="px-1.5 py-0.5 bg-white border border-stone-200 rounded text-stone-600 font-mono text-[10px]">Ctrl + Alt + T</kbd>
                   </p>
                   <p className="text-xs text-stone-500 leading-relaxed mt-2">
                     <em>(In this web preview, the shortcut only works when the app is focused.)</em>
