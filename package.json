@@ -11,8 +11,8 @@
     "preview": "vite preview",
     "clean": "rimraf dist release",
     "lint": "tsc --noEmit",
-    "electron:dev": "VITE_DEV_SERVER_URL=http://localhost:3000 electron .",
-    "electron:build": "pnpm run clean && pnpm run build && electron-builder"
+    "dev:electron": "VITE_DEV_SERVER_URL=http://localhost:3000 electron .",
+    "build:electron": "pnpm run clean && pnpm run build && electron-builder"
   },
   "build": {
     "appId": "com.tinycompress.app",
@@ -27,7 +27,17 @@
     ],
     "mac": {
       "category": "public.app-category.utilities",
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["x64", "arm64"]
+        },
+        {
+          "target": "zip",
+          "arch": ["x64", "arm64"]
+        }
+      ]
     },
     "win": {
       "icon": "build/icon.png"
