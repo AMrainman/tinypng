@@ -16,24 +16,107 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isHidden, setIsHidden] = useState(false);
+  const [globalShortcut, setGlobalShortcut] = useState('Ctrl+Alt+T');
+  const [shortcutInput, setShortcutInput] = useState('');
+  const [isRecordingShortcut, setIsRecordingShortcut] = useState(false);
+  const [shortcutError, setShortcutError] = useState('');
+
+  // 获取当前快捷键
+  useEffect(() => {
+    const electronAPI = (window as any).require?.('electron')?.ipcRenderer;
+    if (electronAPI) {
+      electronAPI.invoke('get-shortcut').then((shortcut: string) => {
+        // 转换显示格式: CommandOrControl -> Ctrl (Windows) 或 Cmd (Mac)
+        const display = shortcut
+          .replace('CommandOrControl', 'Ctrl')
+          .replace(/\+/g, '+');
+        setGlobalShortcut(display);
+      });
+    }
+  }, []);
 
   // Simulate global shortcut within the app
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      // 如果正在录制快捷键
+      if (isRecordingShortcut) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        const modifiers: string[] = [];
+        if (e.ctrlKey || e.metaKey) modifiers.push('CommandOrControl');
+        if (e.altKey) modifiers.push('Alt');
+        if (e.shiftKey) modifiers.push('Shift');
+
+        // 获取按键
+        let key = e.key.toUpperCase();
+        if (key === ' ') key = 'Space';
+        if (key === 'ESCAPE') {
+          setIsRecordingShortcut(false);
+          return;
+        }
+        if (['CONTROL', 'ALT', 'SHIFT', 'META'].includes(key)) return;
+
+        if (modifiers.length > 0) {
+          const shortcut = [...modifiers, key].join('+');
+          setShortcutInput(shortcut.replace('CommandOrControl', 'Ctrl'));
+          setIsRecordingShortcut(false);
+        }
+        return;
+      }
+
       // Cmd/Ctrl + K to toggle settings
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
         setIsSettingsOpen((prev) => !prev);
       }
-      // Cmd/Ctrl + Shift + H to toggle app visibility
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'h') {
-        e.preventDefault();
-        setIsHidden((prev) => !prev);
-      }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [isRecordingShortcut]);
+
+  // 保存快捷键
+  const saveShortcut = async () => {
+    if (!shortcutInput) return;
+
+    const electronAPI = (window as any).require?.('electron')?.ipcRenderer;
+    if (!electronAPI) return;
+
+    // 转换格式: Ctrl -> CommandOrControl
+    const electronShortcut = shortcutInput
+      .replace('Ctrl', 'CommandOrControl')
+      .replace('Cmd', 'CommandOrControl');
+
+    // 先验证
+    const validation = await electronAPI.invoke('validate-shortcut', electronShortcut);
+    if (!validation.valid) {
+      setShortcutError(validation.error);
+      return;
+    }
+
+    // 保存
+    const result = await electronAPI.invoke('set-shortcut', electronShortcut);
+    if (result.success) {
+      setGlobalShortcut(shortcutInput);
+      setShortcutInput('');
+      setShortcutError('');
+    } else {
+      setShortcutError(result.error);
+    }
+  };
+
+  // 重置为默认快捷键
+  const resetShortcut = async () => {
+    const electronAPI = (window as any).require?.('electron')?.ipcRenderer;
+    if (!electronAPI) return;
+
+    const result = await electronAPI.invoke('set-shortcut', 'CommandOrControl+Alt+T');
+    if (result.success) {
+      setGlobalShortcut('Ctrl+Alt+T');
+      setShortcutInput('');
+      setShortcutError('');
+    }
+  };
 
   const handleFiles = useCallback(async (files: FileList | File[]) => {
     const newImages: ImageFile[] = Array.from(files)
@@ -143,6 +226,8 @@ export default function App() {
     // 检查是否在 Electron 环境中
     const electronAPI = (window as any).require?.('electron')?.ipcRenderer;
 
+    let success = false;
+
     if (electronAPI) {
       try {
         const arrayBuffer = await img.compressedFile.arrayBuffer();
@@ -155,7 +240,9 @@ export default function App() {
           return;
         }
 
-        if (!result.success) {
+        if (result.success) {
+          success = true;
+        } else {
           console.error('Save failed:', result.error);
           alert('保存失败: ' + result.error);
         }
@@ -172,6 +259,16 @@ export default function App() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      success = true;
+    }
+
+    // 标记为已下载
+    if (success) {
+      setImages((prev) =>
+        prev.map((p) =>
+          p.id === img.id ? { ...p, downloaded: true } : p
+        )
+      );
     }
   };
 
@@ -196,7 +293,7 @@ export default function App() {
     return (
       <div className="min-h-screen bg-transparent flex items-center justify-center">
         <div className="bg-stone-900/80 backdrop-blur text-white px-4 py-2 rounded-full text-sm font-medium shadow-lg animate-pulse">
-          App hidden. Press Cmd/Ctrl + Shift + H to show.
+          App hidden. Press {globalShortcut} to show.
         </div>
       </div>
     );
@@ -221,7 +318,7 @@ export default function App() {
           <div className="flex items-center gap-4">
             <button
               onClick={() => setIsSettingsOpen(true)}
-              className="p-2 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-full transition-colors"
+              className="p-2 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-full transition-colors cursor-pointer"
               title="Settings (Cmd/Ctrl + K)"
             >
               <Settings className="w-5 h-5" />
@@ -280,7 +377,7 @@ export default function App() {
                 )}
                 <button
                   onClick={downloadAll}
-                  className="flex items-center gap-2 bg-stone-900 text-white px-4 py-2 rounded-full font-medium hover:bg-stone-800 transition-colors shadow-sm"
+                  className="flex items-center gap-2 bg-stone-900 text-white px-4 py-2 rounded-full font-medium hover:bg-stone-800 transition-colors shadow-sm cursor-pointer"
                 >
                   <Download className="w-4 h-4" />
                   Download All
@@ -343,15 +440,23 @@ export default function App() {
                         {img.status === 'done' && (
                           <button
                             onClick={() => downloadImage(img)}
-                            className="text-emerald-600 hover:text-emerald-700 p-2 hover:bg-emerald-50 rounded-full transition-colors"
-                            title="Download"
+                            className={`p-2 rounded-full transition-all duration-200 cursor-pointer ${
+                              img.downloaded
+                                ? 'bg-emerald-100 text-emerald-600'
+                                : 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50'
+                            }`}
+                            title={img.downloaded ? 'Downloaded' : 'Download'}
                           >
-                            <Download className="w-5 h-5" />
+                            {img.downloaded ? (
+                              <CheckCircle className="w-5 h-5" />
+                            ) : (
+                              <Download className="w-5 h-5" />
+                            )}
                           </button>
                         )}
                         <button
                           onClick={() => removeImage(img.id)}
-                          className="text-stone-400 hover:text-stone-600 p-2 hover:bg-stone-100 rounded-full transition-colors"
+                          className="text-stone-400 hover:text-stone-600 p-2 hover:bg-stone-100 rounded-full transition-colors cursor-pointer"
                           title="Remove"
                         >
                           <X className="w-5 h-5" />
@@ -387,7 +492,7 @@ export default function App() {
                 <h3 className="text-xl font-bold">Settings</h3>
                 <button
                   onClick={() => setIsSettingsOpen(false)}
-                  className="p-2 text-stone-400 hover:text-stone-600 hover:bg-stone-100 rounded-full transition-colors"
+                  className="p-2 text-stone-400 hover:text-stone-600 hover:bg-stone-100 rounded-full transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -449,19 +554,66 @@ export default function App() {
                   </div>
                 </label>
 
+                {/* 快捷键设置 */}
                 <div className="bg-stone-50 p-4 rounded-xl border border-stone-100">
-                  <h4 className="text-sm font-bold text-stone-900 mb-1">Desktop App Mode</h4>
-                  <p className="text-xs text-stone-500 leading-relaxed">
-                    This project is now configured as an <strong>Electron desktop app</strong>.
-                    To use the true global OS shortcuts (bringing the app to front or hiding it from anywhere),
-                    you need to download this project and run it locally.
-                  </p>
-                  <p className="text-xs text-stone-500 leading-relaxed mt-2">
-                    <strong>Global Shortcut:</strong> <kbd className="px-1.5 py-0.5 bg-white border border-stone-200 rounded text-stone-600 font-mono text-[10px]">Ctrl + Alt + T</kbd>
-                  </p>
-                  <p className="text-xs text-stone-500 leading-relaxed mt-2">
-                    <em>(In this web preview, the shortcut only works when the app is focused.)</em>
-                  </p>
+                  <h4 className="text-sm font-bold text-stone-900 mb-3">Toggle Window Shortcut</h4>
+
+                  <div className="flex items-center gap-2 mb-3">
+                    <div className="flex-1">
+                      <div className="text-xs text-stone-500 mb-1">Current:</div>
+                      <kbd className="px-2 py-1 bg-white border border-stone-200 rounded text-stone-700 font-mono text-sm">
+                        {globalShortcut}
+                      </kbd>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex gap-2">
+                      <button
+                        onClick={() => {
+                          setIsRecordingShortcut(true);
+                          setShortcutInput('');
+                          setShortcutError('');
+                        }}
+                        className={`flex-1 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                          isRecordingShortcut
+                            ? 'bg-emerald-500 text-white'
+                            : 'bg-white border border-stone-200 text-stone-700 hover:bg-stone-50'
+                        }`}
+                      >
+                        {isRecordingShortcut ? 'Press shortcut keys...' : 'Record New Shortcut'}
+                      </button>
+                      <button
+                        onClick={resetShortcut}
+                        className="px-3 py-2 rounded-lg text-sm font-medium bg-white border border-stone-200 text-stone-700 hover:bg-stone-50 transition-colors cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    </div>
+
+                    {shortcutInput && !isRecordingShortcut && (
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-stone-500">New:</span>
+                        <kbd className="px-2 py-1 bg-emerald-50 border border-emerald-200 rounded text-emerald-700 font-mono text-sm">
+                          {shortcutInput}
+                        </kbd>
+                        <button
+                          onClick={saveShortcut}
+                          className="px-2 py-1 bg-emerald-500 text-white rounded text-xs font-medium hover:bg-emerald-600 transition-colors cursor-pointer"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    )}
+
+                    {shortcutError && (
+                      <p className="text-xs text-red-500">{shortcutError}</p>
+                    )}
+
+                    <p className="text-xs text-stone-400">
+                      Press modifier keys (Ctrl/Alt/Shift) + a key. ESC to cancel.
+                    </p>
+                  </div>
                 </div>
               </div>
             </motion.div>

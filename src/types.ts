@@ -7,6 +7,7 @@ export interface ImageFile {
   status: 'pending' | 'compressing' | 'done' | 'error';
   progress: number;
   error?: string;
+  downloaded?: boolean;
 }
 
 export interface CompressionSettings {
